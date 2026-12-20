@@ -1,0 +1,4 @@
+dist/obj/
+target/
+.zig-cache/
+zig-out/
