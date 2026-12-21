@@ -1,174 +1,203 @@
 # untitled_leanvm
 
-A port of the [leanVM](https://github.com/leanEthereum/leanVM) verifier (`crates/verifier` at
-`c5ee9d239e42d0bc8113eb4aee3e2cae5faf1764`) to Low*, the C-like subset of F*. F* checks memory safety and bounds;
-KaRaMeL extracts the verified code to C, and the tests and benchmarks call that C from Zig. The proofs do not yet
-show that the code computes what the Rust or the Lean verifier computes. `NOTES.md` has the architecture, the
-design choices, and every attempt that failed along the way.
+A verifier for [leanVM](https://github.com/leanEthereum/leanVM) proofs (`crates/verifier` at
+`c5ee9d239e42d0bc8113eb4aee3e2cae5faf1764`), written in Pulse and extracted to C.
+
+F* proves that `verify` accepts a proof exactly when an F* transcription of the Lean statement's verifier (`Proof.fromBytes`, then `verifyWith`)
+does, and that it terminates on every input.
+
+This repo does not link the F* transcription to the Lean itself, but a differential test
+against the Lean verifier (129,723 cases, no disagreement) passes. `NOTES.md` has the details.
+
+There is an earlier Low* port, memory safe but without a functional spec, on the `low` branch.
+
+## What is F*?
+
+[F*](https://fstar-lang.org) is a functional programming language from Microsoft Research and Inria whose types can
+state what a function does, not only the shape of its inputs and outputs.
+
+A type can say, for example, that a function returns the product of its arguments in GF(2^64), or that it never reads past the end of a buffer.
+
+The F* type checker proves each such claim with the Z3 SMT solver. If a claim does not hold, the code does
+not compile.
+
+[Custard](https://github.com/FStarLang/FStar/blob/04672e99010e6102c09e1851c16c2aba95e8dbce/doc/ref/custard.md),
+the compiler built into F*, compiles the verified F* code to C, which any C compiler (in our case, zig cc) can build.
+Caveat: Custard nor the C compiler are verified.
+
+Example, [`code/LeanVm.Inv.fst` lines 85-95](code/LeanVm.Inv.fst#L85-L95): a lemma that squaring `x` `n` times
+gives `x^(2^n)`, proved by induction on `n`. The type states the claim; the body is the proof, and F* checks it.
+
+```fstar
+/// `n` squarings raise to `2^n`.
+let rec sqn_kpow (x: k) (n: nat) : Lemma (ensures sqn x n == kpow x (pow2 n)) (decreases n) =
+  if n = 0 then begin sqn_zero x; kpow_one x end
+  else begin
+    sqn_succ x n;
+    sqn_kpow (k_square x) (n - 1);
+    k_square_mul x;
+    kpow_two x;
+    kpow_mul x 2 (pow2 (n - 1));
+    half_exp n
+  end
+```
+
+## Real-world use case
+
+- HACL*, a verified cryptography library whose C ships in Firefox and CPython.
+
+## What is Pulse?
+
+Pulse is a DSL inside F* for imperative code: mutable buffers, loops, and in-place updates.
+
+- It is based on separation logic. Each function's type says:
+  - which memory the function owns on entry;
+  - what that memory holds on exit;
+  - how its result relates to the spec.
+- Pulse checks that a function touches only the memory it owns. This rules out out-of-bounds access, use after free
+  and aliasing bugs.
+- In the F* version used here, Pulse also proves that every function terminates. Each loop needs a measure that
+  decreases on every iteration.
+- Custard compiles Pulse to plain C with no runtime.
+
+Example, [`code/LeanVm.Multilinear.fst` lines 16-39](code/LeanVm.Multilinear.fst#L16-L39): the dot product of two
+arrays. `requires` says the function may read `l` and `r` and that `n` fits in both. `ensures` says it gives them
+back unchanged and returns `dot_n vl vr n`, the spec in `spec/LeanVm.Spec.Multilinear.fst`. The loop `invariant`
+and `decreases` clauses are what let F* prove that and prove that the loop ends.
+
+```pulse
+/// `dot` of the first `n` entries of `l` and `r`.
+fn dot_impl (l r: A.array e) (n: SZ.t) (#pl #pr: perm) (#vl #vr: erased (Seq.seq e))
+requires A.pts_to l #pl vl ** A.pts_to r #pr vr ** pure (SZ.v n <= Seq.length vl /\ SZ.v n <= Seq.length vr)
+returns acc: e
+ensures A.pts_to l #pl vl ** A.pts_to r #pr vr **
+        pure (SZ.v n <= Seq.length vl /\ SZ.v n <= Seq.length vr /\ acc == dot_n vl vr (SZ.v n))
+{
+  let mut acc = zero;
+  let mut i = 0sz;
+  while (let vi = !i; SZ.lt vi n)
+  invariant exists* (vi: SZ.t) (vacc: e).
+    R.pts_to i vi ** R.pts_to acc vacc ** A.pts_to l #pl vl ** A.pts_to r #pr vr **
+    pure (SZ.v vi <= SZ.v n /\ SZ.v n <= Seq.length vl /\ SZ.v n <= Seq.length vr /\ vacc == dot_n vl vr (SZ.v vi))
+  decreases (SZ.v n - SZ.v (!i))
+  {
+    let vi = !i;
+    let x = A.(l.(vi));
+    let z = A.(r.(vi));
+    let vacc = !acc;
+    acc := eadd vacc (emul x z);
+    i := SZ.add vi 1sz;
+  };
+  !acc
+}
+```
+
+Pulse replaces Low*, the older C-like subset of F* that the `low` branch uses. Current F* no longer supports Low*.
+The verified Keccak here comes from hacl-pulse, the Pulse rewrite of HACL*.
+
+## Why Pulse and not hand-written Zig?
+
+A verifier is where soundness lives: one wrong check can make it accept a proof of something false. Tests on honest
+proofs do not find that kind of bug, because an honest proof passes every check, the faulty one included.
+
+Advantages of Pulse:
+
+- **Same answer as the spec on every input**. F* proves that for any bytes, `verify` accepts exactly what the F*
+  spec accepts. For example, a given function with a u32 input is proven correct to hold for all u32 rather than some
+  u32, as unit testing in Zig does.
+- **No out-of-bounds access, use after free or integer overflow, proved at compile time**. Zig's
+  `ReleaseFast` build drops its bounds and overflow checks; the proofs hold in every build.
+- **Proved to terminate**: no input makes the verifier loop forever.
+- **Reviewers read the spec, not the code.** The spec in `spec/` follows the Lean statement step by step; the proofs
+  tie the fast code to it. Of course this means we have to trust that Custard compiles Pulse correctly to C, and that
+  zig cc correctly compiles the C to Zig.
+- **The output is plain C with no runtime, so Zig calls it directly.**
+
+Disadvantages:
+
+- **Size.** The F* code is about 7 times as long as the Rust verifier, most of it proof.
+- **Build time.** Checking the proofs from scratch takes about **55 minutes**, and single functions such as `bus_impl` take
+  over a minute each.
+- **Slow to change**. Any change to the verifier means changing the spec and the proof too, and a leanVM update means
+  transcribing the new Lean by hand.
+- **A niche toolchain**: an F* nightly, Z3 and a pinned hacl-pulse. Z3 can be sensitive to its random seed: one
+  hacl-pulse module only checks on macOS with a fixed seed. Few people can review or fix the proofs.
+- The guarantee stops at the F* spec. The spec was transcribed from the Lean by hand, and only the differential test
+  supports the claim that the two agree. The C compilers and the carry-less multiply axioms are trusted as well.
 
 ## Layout
 
-- `LeanVm.*.fst`: the verifier, one module per part (field, Keccak, transcript, WHIR, bus, Keccak GKR, wire format,
-  entry point). `LeanVm.LayoutData.fst` is generated.
-- `dist/LeanVm.c`, `dist/LeanVm.h`: the extracted C, committed so a C or Zig user needs neither F* nor KaRaMeL.
-- `test.zig`, `layout_vectors.zig`, `bytecode_vectors.zig`: unit tests against vectors from the Rust crate.
-- `e2e.zig`: verifies leanVM's fixture proofs, then each proof with one byte flipped.
-- `bench/`: the kernel benchmark (`bench.zig`, `bench.c`, `rust/`) and the whole-verifier benchmark
-  (`bench_verify.zig`, `bench_stages.zig`, `rust-e2e/`).
-- `gen/`: the Rust program that writes `LeanVm.LayoutData.fst` and the test vectors from the leanVM crate.
+- `spec/`: the pure F* specs, transcribed from the Lean statement.
+- `code/`: the Pulse code, each function proved equal to its spec.
+- `c/`: the carry-less multiply header (PMULL or PCLMULQDQ, with a portable fallback).
+- `test/`, `bench/`: differential tests and benchmarks against the Low* C, and the Lean differential harness.
+- `lowstar/`: the Low* port's extracted C and its Rust test vectors, the reference the tests compare with.
+- `gen-bus/`: the Rust program that writes the bus forms from the leanVM crate.
 
 ## Requirements
 
-- Zig 0.17.1. Every `zig` command below runs as `nix develop ~/.config/nix-darwin#zig --command zig ...` on this
-  machine.
-- KaRaMeL at `b661e7f4`, for its headers. Building the C needs only the headers; extracting it needs the `krml`
-  binary too.
-- F* `2026.03.24~dev` (`019f4e3e`), to verify the proofs and extract the C.
-- Rust, for the generator and the Rust benchmarks. leanVM's fixture exporter needs 1.99.1.
+- F* `nightly-2026-12-18`, which ships Pulse, Custard and Z3, at `~/.cache/lodestar-lowstar/fstar-nightly`.
+- hacl-pulse at `635c0d27`, built with its own Makefile, at `~/.cache/lodestar-lowstar/hacl-pulse-635c0d27`.
+- KaRaMeL headers at `~/.cache/lodestar-lowstar/karamel`, and Zig 0.17.1.
+- The 12 fixture proofs from leanVM's exporter (`formal/lean_vm/scripts/export-verifier-fixtures-rust.sh`), linked
+  as `fixtures/`.
 
-Here F* and KaRaMeL live under `~/.cache/lodestar-lowstar`:
-
-```bash
-export K=$HOME/.cache/lodestar-lowstar/karamel
-export FSTAR_EXE=$HOME/.cache/lodestar-lowstar/fstar/bin/fstar.exe
-```
-
-To build KaRaMeL on macOS, run `make` inside `nix develop github:FStarLang/karamel/b661e7f4` with a `gtime` symlink
-to GNU time on `PATH`. The flake's own `nix build` fails because krmllib's Makefile looks for `gtime`.
-
-## Verify and extract
+## Run
 
 ```bash
-make verify FSTAR_EXE=$FSTAR_EXE KRML_HOME=$K
+make verify
 ```
 
 ```bash
-make extract FSTAR_EXE=$FSTAR_EXE KRML_HOME=$K
-```
-
-`extract` verifies first, then rewrites `dist/LeanVm.c` and `dist/LeanVm.h`. A run from scratch takes about 13
-minutes on an Apple M2 Pro. F* caches checked modules in `dist/obj/`, so later runs re-check only what changed.
-Delete a module's `.checked` file after running F* with `--admit_except` or `--lax`, or the next run treats the
-module as verified.
-
-## Test
-
-```bash
-zig test test.zig dist/LeanVm.c -I dist -I $K/include -I $K/krmllib/dist/minimal -lc
-```
-
-The six tests compare the field arithmetic, Keccak-256, the multilinear helpers, the layout and the bytecode
-commitment against the Rust crate.
-
-To regenerate `LeanVm.LayoutData.fst` and the two vector files after a leanVM bump:
-
-```bash
-cd gen && cargo run --release -- ../layout_vectors.zig ../bytecode_vectors.zig > ../LeanVm.LayoutData.fst
-```
-
-## End to end on real proofs
-
-The fixtures come from leanVM's own exporter, run from a copy of the leanVM checkout at the pinned revision:
-
-```bash
-RUSTUP_TOOLCHAIN=1.99.1 bash formal/lean_vm/scripts/export-verifier-fixtures-rust.sh <fixtures>
-```
-
-It writes 12 directories, each holding `bytecode.bin`, `public_input.bin`, `stream.bin`, `merkle_phases.bin` and
-`proof.wire`, and each proof already accepted by the Rust verifier. Then:
-
-```bash
-zig build-exe e2e.zig -O ReleaseFast -cflags -O3 -fno-slp-vectorize -- dist/LeanVm.c -I dist -I $K/include -I $K/krmllib/dist/minimal -lc -femit-bin=leanvm-e2e
+make test
 ```
 
 ```bash
-./leanvm-e2e <fixtures>
+make e2e
 ```
 
-Every proof should give status 0, and every proof with a flipped byte a nonzero status.
+From scratch `make verify` takes about 55 minutes on an M2 Pro.
 
-## Benchmarks
+## Benchmark
 
-All numbers below are from one Apple M2 Pro. Nothing has been measured on x86.
+For benchmarks below, we take Rust timings as the baseline, i.e. it is 1.0x time.
 
-The C is built with `-O3 -fno-slp-vectorize`. Without that flag clang moves the bit spreads in E squaring into
-NEON registers inside a dependent chain, and squaring runs 1.55 times slower than the Rust. The Rust uses
-leanVM's release profile (thin LTO, one codegen unit) with `-C target-cpu=native`.
+Pulse: median 0.71x Rust time.
+Low*: median 0.93x Rust time.
 
-### Whole verifier
+Time to verify one leanVM proof, over the 12 fixtures, on an Apple M2 Pro:
 
-`bench_verify.zig` and `bench/rust-e2e` time the same span on each fixture: decoding the wire proof, then
-verifying it. Each reports the median of 21 runs.
+| Verifier | Fastest | Median | Slowest |
+| --- | ---: | ---: | ---: |
+| Pulse | 1.78 ms | 2.44 ms | 3.80 ms |
+| Low* | 2.69 ms | 3.21 ms | 4.16 ms |
+| Rust | 2.87 ms | 3.43 ms | 4.46 ms |
 
-```bash
-zig build-exe bench/bench_verify.zig -O ReleaseFast -cflags -O3 -fno-slp-vectorize -- dist/LeanVm.c -I dist -I $K/include -I $K/krmllib/dist/minimal -lc -femit-bin=leanvm-bench-verify
-```
+The whole verifier on each fixture, measured back to back on one Apple M2 Pro on 2026-12-21. `make bench-verify`
+times the Pulse and the Low* C in one binary (Zig 0.17.1 `-O ReleaseFast`, with the C at clang `-O3`, median of 11
+alternating trials). The Rust column is `bench/rust-e2e` from the `low` branch (leanVM's release profile, opt-level 3,
+`-C target-cpu=native`, median of 21 runs). The Pulse and Low* times include hashing the bytecode into the Fiat-Shamir IV; the Rust times do not,
+because `Bytecode::new` runs before the timer.
 
-```bash
-./leanvm-bench-verify <fixtures>
-```
+| Fixture | Pulse (ms) | Low* (ms) | Rust (ms) | Pulse / Rust | Low* / Rust |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| chain1000-rate3 | 2.737 | 3.449 | 3.705 | 0.74 | 0.93 |
+| chain300-rate2 | 2.989 | 3.527 | 3.805 | 0.79 | 0.93 |
+| chain4-rate1 | 3.748 | 4.155 | 4.462 | 0.84 | 0.93 |
+| conditionals-rate2 | 2.430 | 3.214 | 3.430 | 0.71 | 0.94 |
+| fibonacci-rate4 | 1.815 | 2.717 | 2.865 | 0.63 | 0.95 |
+| hash-heap-chain-rate3 | 1.998 | 2.875 | 3.050 | 0.66 | 0.94 |
+| hash-slices-rate1 | 3.798 | 4.126 | 4.418 | 0.86 | 0.93 |
+| heapbuf-dyn-rate2 | 2.445 | 3.200 | 3.424 | 0.71 | 0.93 |
+| hint-rate4 | 1.809 | 2.693 | 2.886 | 0.63 | 0.93 |
+| match-arms-rate3 | 2.048 | 2.957 | 3.080 | 0.66 | 0.96 |
+| unroll-rate4 | 1.783 | 2.688 | 2.886 | 0.62 | 0.93 |
+| wots-walk-rate1 | 3.709 | 4.143 | 4.420 | 0.84 | 0.94 |
 
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo run --release --manifest-path bench/rust-e2e/Cargo.toml -- <fixtures>
-```
+The median ratio to Rust is 0.71 for Pulse and 0.93 for Low*. The Pulse field arithmetic uses the hardware
+carry-less multiply (PMULL here). On x86 it needs `-mpclmul`, or it falls back to a portable loop that is 4 to 5
+times slower per multiply. Nothing has been measured on x86.
 
-| Fixture | Low* C (ms) | Rust (ms) | C / Rust |
-|---|---:|---:|---:|
-| chain1000-rate3 | 3.312 | 3.580 | 0.93 |
-| chain300-rate2 | 3.477 | 3.691 | 0.94 |
-| chain4-rate1 | 4.065 | 4.303 | 0.94 |
-| conditionals-rate2 | 3.158 | 3.359 | 0.94 |
-| fibonacci-rate4 | 2.663 | 2.795 | 0.95 |
-| hash-heap-chain-rate3 | 2.801 | 2.975 | 0.94 |
-| hash-slices-rate1 | 4.053 | 4.298 | 0.94 |
-| heapbuf-dyn-rate2 | 3.139 | 3.325 | 0.94 |
-| hint-rate4 | 2.661 | 2.789 | 0.95 |
-| match-arms-rate3 | 2.847 | 3.015 | 0.94 |
-| unroll-rate4 | 2.664 | 2.839 | 0.94 |
-| wots-walk-rate1 | 4.072 | 4.304 | 0.95 |
+## Assumptions
 
-The median ratio is 0.94. Per proof over the 12 fixtures, the time splits by step as follows, in microseconds:
-
-| Step | Low* C | Rust |
-|---|---:|---:|
-| Decode | 436 | 573 |
-| Bus | 161 | 258 |
-| Table sumcheck | 67 | 32 |
-| Keccak GKR | 1,359 | 1,255 |
-| Ring switch | 54 | 40 |
-| Stacked opening (WHIR and basis) | 1,163 | 1,205 |
-| Total | 3,252 | 3,363 |
-
-`bench_stages.zig` produced the C column. It needs a copy of `dist/LeanVm.c` with timers around the step calls,
-which this repository does not include. The Rust column came from timers added to a copy of the verifier crate's
-`walk`.
-
-### Kernels
-
-`bench.zig` runs the same loops in C (`bench.c`, compiled in one translation unit with the extracted code) and in
-Rust (`bench/rust`, a static library on the verifier crate):
-
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path bench/rust/Cargo.toml
-```
-
-```bash
-zig build-exe bench/bench.zig -O ReleaseFast -cflags -O3 -fno-slp-vectorize -- bench/bench.c -I dist -I $K/include -I $K/krmllib/dist/minimal bench/rust/target/release/libleanvm_bench_rust.a -lc -femit-bin=leanvm-bench
-```
-
-```bash
-./leanvm-bench
-```
-
-Median of 11 runs, in nanoseconds per operation:
-
-| Kernel | Low* C | Rust | C / Rust |
-|---|---:|---:|---:|
-| K multiplication (latency) | 11.87 | 11.84 | 1.00 |
-| E multiplication (latency) | 22.38 | 22.83 | 0.98 |
-| E squaring (latency) | 10.76 | 10.92 | 0.99 |
-| E inversion (latency) | 684.65 | 661.72 | 1.03 |
-| E dot product (per term) | 22.35 | 22.25 | 1.00 |
-| `keccak_f` | 207.74 | 216.41 | 0.96 |
-| Keccak-256, 64 bytes | 217.92 | 228.96 | 0.95 |
-| Keccak-256, 1 KiB | 1,716.38 | 1,777.06 | 0.97 |
+The only assumptions are three axioms on the hardware carry-less multiply (`code/LeanVm.Clmul.fst`).

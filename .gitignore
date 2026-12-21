@@ -1,4 +1,7 @@
-dist/obj/
-target/
-.zig-cache/
+obj/
+obj-*/
+dist/
+dist-*/
 zig-out/
+.zig-cache/
+fixtures
