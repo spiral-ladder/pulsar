@@ -137,29 +137,61 @@ Disadvantages:
 - `lowstar/`: the Low* port's extracted C and its Rust test vectors, the reference the tests compare with.
 - `gen-bus/`: the Rust program that writes the bus forms from the leanVM crate.
 
-## Requirements
+## Setup
 
-- F* `nightly-2026-12-18`, which ships Pulse, Custard and Z3, at `~/.cache/lodestar-lowstar/fstar-nightly`.
-- hacl-pulse at `635c0d27`, built with its own Makefile, at `~/.cache/lodestar-lowstar/hacl-pulse-635c0d27`.
-- KaRaMeL headers at `~/.cache/lodestar-lowstar/karamel`, and Zig 0.17.1.
-- The 12 fixture proofs from leanVM's exporter (`formal/lean_vm/scripts/export-verifier-fixtures-rust.sh`), linked
-  as `fixtures/`.
+You need GNU make, a C compiler, Zig 0.17.1 and four things from outside this repository. The Makefile finds them
+through `FSTAR_EXE`, `HACL`, `KRML` and `fixtures/`; set the variables in the environment or on the `make` command
+line.
+
+1. F* `nightly-2026-12-18`, which ships Pulse, Custard and Z3 (use `fstar-Linux-x86_64.tar.gz` on Linux):
+
+   ```bash
+   curl -L https://github.com/FStarLang/FStar-nightly/releases/download/nightly-2026-12-18/fstar-Darwin-arm64.tar.gz | tar xz
+   ```
+
+   ```bash
+   export FSTAR_EXE=$PWD/fstar/bin/fstar.exe
+   ```
+
+2. hacl-pulse at `635c0d27`, verified with its own Makefile. The `--z3seed 1` is needed on macOS, where one of its
+   modules does not verify with Z3's default seed (see `NOTES.md`):
+
+   ```bash
+   git clone https://github.com/FStarLang/hacl-pulse && cd hacl-pulse && git checkout 635c0d27561e05ef0c242db692faef1c09a4c9ab
+   ```
+
+   ```bash
+   make verify OTHERFLAGS="--ext optimize_let_vc --ext fly_deps --warn_error -321 --warn_error @247 --z3seed 1"
+   ```
+
+   ```bash
+   export HACL=$PWD
+   ```
+
+3. KaRaMeL, for its C headers only; nothing needs building. The C here was built against `b661e7f4`:
+
+   ```bash
+   git clone https://github.com/FStarLang/karamel && export KRML=$PWD/karamel
+   ```
+
+4. The 12 fixture proofs, from leanVM's own exporter in a leanVM checkout at `c5ee9d239`. It needs Rust 1.99.1:
+
+   ```bash
+   RUSTUP_TOOLCHAIN=1.99.1 bash formal/lean_vm/scripts/export-verifier-fixtures-rust.sh <dir>
+   ```
+
+   Then link `<dir>` as `fixtures` in this repository.
+
+If `zig` on `PATH` is not 0.17.1, set `ZIG` to a command that runs it.
 
 ## Run
 
-```bash
-make verify
-```
-
-```bash
-make test
-```
-
-```bash
-make e2e
-```
-
-From scratch `make verify` takes about 55 minutes on an M2 Pro.
+| Command | What it does |
+| --- | --- |
+| `make verify` | Checks every proof. About 55 minutes from scratch on an M2 Pro; later runs re-check only what changed. |
+| `make test` | Extracts the C, then compares each part with the Low* C on random inputs. |
+| `make e2e` | Verifies the 12 fixtures, then compares mutated proofs with the Low* verifier. |
+| `make bench-verify` | Times the Pulse and Low* verifiers on the fixtures (the Benchmark section below). |
 
 ## Benchmark
 

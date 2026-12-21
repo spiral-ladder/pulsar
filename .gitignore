@@ -5,3 +5,5 @@ dist-*/
 zig-out/
 .zig-cache/
 fixtures
+hacl-pulse
+karamel

@@ -86,14 +86,14 @@ dispatch at run time as hacl-pulse does.
 
 ## Toolchain
 
-- F* `nightly-2026-12-18` (the pin hacl-pulse builds against), unpacked at `~/.cache/lodestar-lowstar/fstar-nightly`.
+- F* `nightly-2026-12-18` (the pin hacl-pulse builds against), its `fstar.exe` given to make as `FSTAR_EXE`.
   It ships Pulse, Custard and Z3. F* master no longer supports Low* (the last release that does is `v2026.03.24`,
   which the Low* port uses), so the two toolchains stay side by side.
 - `make verify` checks every module in dependency order; `make extract ROOT=... ENTRIES=...` writes the C.
 
 ## Architecture
 
-hacl-pulse is a dependency, pinned at `635c0d27` and unpacked at `~/.cache/lodestar-lowstar/hacl-pulse-635c0d27`.
+hacl-pulse is a dependency, pinned at `635c0d27`; make finds it through `HACL`.
 From it come `Spec.CarryLess` (polynomials over GF(2), the convolution), `Spec.SHA3` and the Keccak permutation and
 sponge. Its modules are verified in place by its own Makefile and read here from its checked files.
 
@@ -301,8 +301,8 @@ Fix: `--dep vectors -Mroot=test/bytecode_test.zig -cflags -I... -- <c files> -Mv
 ### Testing
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; KRML=$HOME/.cache/lodestar-lowstar/karamel; P=$PWD
-nix develop $HOME/.config/nix-darwin#zig --command zig test -O ReleaseFast -lc --dep vectors \
+H=$HACL; KRML=$KRML; P=$PWD
+zig test -O ReleaseFast -lc --dep vectors \
   -Mroot=test/bytecode_test.zig -cflags -I$P/dist-bytecode -I$P/dist -I$P/c -I$H/c -I$KRML/include \
   -I$KRML/krmllib/dist/minimal -- test/bytecode_pulse.c test/bytecode_lowstar.c \
   -Mvectors=lowstar/bytecode_vectors.zig
@@ -337,8 +337,8 @@ Both verify from scratch in `obj-layout` (about 10 s). The C extracts to `dist-l
 indices with 0, 1 and all ones mixed in) against the Low* C; all agree.
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/layout_test.zig test/layout_pulse.c \
+H=$HACL; K=$KRML
+zig test test/layout_test.zig test/layout_pulse.c \
   test/layout_lowstar.c -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -458,7 +458,7 @@ elements:
 
 Run:
 ```
-nix develop ~/.config/nix-darwin#zig --command zig test test/multilinear_test.zig test/multilinear_pulse.c \
+zig test test/multilinear_test.zig test/multilinear_pulse.c \
   test/multilinear_lowstar.c -I c -I $H/c -I $KRML/include -I $KRML/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -698,11 +698,11 @@ Bytecode (`test/bytecode_test.zig`), added to the IV and validity tests:
 Run (`dist/lowstar/LeanVm.c` from `make` is needed):
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel; P=$PWD
-nix develop $HOME/.config/nix-darwin#zig --command zig test -O ReleaseFast -lc --dep vectors \
+H=$HACL; K=$KRML; P=$PWD
+zig test -O ReleaseFast -lc --dep vectors \
   -Mroot=test/layout_test.zig -cflags -I$P/c -I$H/c -I$K/include -I$K/krmllib/dist/minimal -- \
   test/layout_pulse.c test/layout_lowstar.c -Mvectors=lowstar/layout_vectors.zig
-nix develop $HOME/.config/nix-darwin#zig --command zig test -O ReleaseFast -lc --dep vectors \
+zig test -O ReleaseFast -lc --dep vectors \
   -Mroot=test/bytecode_test.zig -cflags -I$P/dist-bytecode -I$P/dist -I$P/c -I$H/c -I$K/include \
   -I$K/krmllib/dist/minimal -- test/bytecode_pulse.c test/bytecode_lowstar.c \
   -Mvectors=lowstar/bytecode_vectors.zig
@@ -881,7 +881,7 @@ The C is `dist-merkletest/LeanVm.c`, checked in `obj-merkletest` (a copy of `obj
 so extraction took about a second):
 
 ```
-F=$HOME/.cache/lodestar-lowstar/fstar-nightly/fstar/bin/fstar.exe; H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27
+F=$FSTAR_EXE; H=$HACL
 $F --cache_checked_modules --cache_dir obj-merkletest --odir obj-merkletest --include spec --include code \
   --include $H/lib --include $H/spec --include $H/code/hash --include $H/obj/cache \
   --already_cached 'Prims,FStar,Pulse,PulseCore,Hacl,Spec' --ext optimize_let_vc --warn_error -321 --warn_error @247 \
@@ -895,8 +895,8 @@ $F --cache_checked_modules --cache_dir obj-merkletest --odir obj-merkletest --in
 ### Running
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/merkle_test.zig test/merkle_pulse.c \
+H=$HACL; K=$KRML
+zig test test/merkle_test.zig test/merkle_pulse.c \
   test/merkle_lowstar.c -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -1134,8 +1134,8 @@ M2 Pro: Pulse 541.0 ns/op, Low* 646.3 to 649.0 ns/op (two runs), ratio 0.83 to 0
 at the 7.5 ns K multiply latency account for the Pulse number.
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/inv_test.zig test/inv_pulse.c test/inv_lowstar.c \
+H=$HACL; K=$KRML
+zig test test/inv_test.zig test/inv_pulse.c test/inv_lowstar.c \
   -I dist-inv -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -1352,7 +1352,7 @@ zeros); one lowered below it is refused. The whole run takes about 60 s.
 No accept/reject disagreement and no output difference.
 
 ```
-F=$HOME/.cache/lodestar-lowstar/fstar-nightly/fstar/bin/fstar.exe; H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27
+F=$FSTAR_EXE; H=$HACL
 FSTAR="$F --cache_checked_modules --cache_dir obj-wire --odir obj-wire --include spec --include code \
   --include $H/lib --include $H/spec --include $H/code/hash --include $H/obj/cache \
   --already_cached Prims,FStar,Pulse,PulseCore,Hacl,Spec --ext optimize_let_vc --warn_error -321 --warn_error @247"
@@ -1360,8 +1360,8 @@ $FSTAR spec/LeanVm.Spec.Wire.fst
 $FSTAR code/LeanVm.Wire.fst
 $FSTAR --codegen C --custard_unit LeanVm --custard_monomorphize_types true --custard_norm_budget 100000000 \
   --custard_entry LeanVm.Wire.decode -o dist-wire/LeanVm.c code/LeanVm.Wire.fst
-K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/wire_test.zig test/wire_pulse.c \
+K=$KRML
+zig test test/wire_test.zig test/wire_pulse.c \
   test/wire_lowstar.c -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -1560,8 +1560,8 @@ Not covered: random transcripts from a fresh sponge (honest proofs come only fro
 and `read_ood_impl` (extracted, not run: the snapshot is taken after them), and layouts that break `flat_ok`.
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/whir_test.zig test/whir_pulse.c test/whir_lowstar.c \
+H=$HACL; K=$KRML
+zig test test/whir_test.zig test/whir_pulse.c test/whir_lowstar.c \
   -I dist-whir -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -1609,7 +1609,7 @@ kernels underneath (PMULL field products, the in-place duplex) are the ones NOTE
 Each module checked into `obj-whir2` in dependency order, one `fstar.exe` call each, with the Makefile's flags:
 
 ```
-F=$HOME/.cache/lodestar-lowstar/fstar-nightly/fstar/bin/fstar.exe; H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27
+F=$FSTAR_EXE; H=$HACL
 FSTAR="$F --cache_checked_modules --cache_dir obj-whir2 --odir obj-whir2 --include spec --include code \
   --include $H/lib --include $H/spec --include $H/code/hash --include $H/obj/cache \
   --already_cached Prims,FStar,Pulse,PulseCore,Hacl,Spec --ext optimize_let_vc --warn_error -321 --warn_error @247"
@@ -1846,8 +1846,8 @@ Not covered: `log_bytecode` (the Pulse function requires `2^(lb + 4)` bytecode w
 `buildLayout` and the Pulse precondition), and `verify_bus_balance_impl`'s halves called separately.
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/bus_test.zig test/bus_pulse.c test/bus_lowstar.c \
+H=$HACL; K=$KRML
+zig test test/bus_test.zig test/bus_pulse.c test/bus_lowstar.c \
   -I dist-bus -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -1898,7 +1898,7 @@ Each module checked into `obj-bus2` in dependency order, one `fstar.exe` call ea
 (the dependencies, `Spec.Bits` to `Whir.World`, checked into `obj-bus2` first the same way):
 
 ```
-F=$HOME/.cache/lodestar-lowstar/fstar-nightly/fstar/bin/fstar.exe; H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27
+F=$FSTAR_EXE; H=$HACL
 FSTAR="$F --cache_checked_modules --cache_dir obj-bus2 --odir obj-bus2 --include spec --include code \
   --include $H/lib --include $H/spec --include $H/code/hash --include $H/obj/cache \
   --already_cached Prims,FStar,Pulse,PulseCore,Hacl,Spec --ext optimize_let_vc --warn_error -321 --warn_error @247"
@@ -2145,8 +2145,8 @@ Not covered: `log_steps` other than 9 on an honest proof (the fixtures all have 
 sponge.
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig test test/keccakgkr_test.zig test/keccakgkr_pulse.c \
+H=$HACL; K=$KRML
+zig test test/keccakgkr_test.zig test/keccakgkr_pulse.c \
   test/keccakgkr_lowstar.c -I dist-keccakgkr -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast
 ```
 
@@ -2197,7 +2197,7 @@ Each module checked into `obj-kgkr2` in dependency order, one `fstar.exe` call e
 dependency through `Bus` was current in the copied cache; `Spec.KeccakGkr` and `.Tables` were stale and rechecked):
 
 ```
-F=$HOME/.cache/lodestar-lowstar/fstar-nightly/fstar/bin/fstar.exe; H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27
+F=$FSTAR_EXE; H=$HACL
 FSTAR="$F --cache_checked_modules --cache_dir obj-kgkr2 --odir obj-kgkr2 --include spec --include code \
   --include $H/lib --include $H/spec --include $H/code/hash --include $H/obj/cache \
   --already_cached Prims,FStar,Pulse,PulseCore,Hacl,Spec --ext optimize_let_vc --warn_error -321 --warn_error @247"
@@ -2594,8 +2594,8 @@ and `inst_after(r.kok, outp, ls);` after the `keccak_full` call in `LeanVm_Verif
 two declarations after `#include "LeanVm.h"`):
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig build-exe test/inst_test.zig test/verify_pulse.c \
+H=$HACL; K=$KRML
+zig build-exe test/inst_test.zig test/verify_pulse.c \
   test/inst_hook.c -I dist-inst -I dist -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast \
   -femit-bin=dist-inst/inst
 dist-inst/inst            # the verifier as written
@@ -2617,7 +2617,7 @@ Lean, and `verify` is proved against those specs, not against the Lean.
 
 #### The Lean exe
 
-The Lean tree is a copy of another session's checkout at `/private/tmp/claude-501/s/842920386437/scratchpad/lean-formal`.
+The Lean tree is a local copy of leanVM's `formal/` directory at the pinned revision, called `lean-formal` below.
 `leanvm-verify` imports `Statement.LeanVmVerifier` and `Statement.Fast.FieldWords`, which import Mathlib and
 CompPoly, so the build needs `lean_vm/lake-manifest.json`'s git packages. Lake fetched 16 packages in all: mathlib, CompPoly,
 VCVio, PolyFun, Clean and ArkLib, and their own dependencies (batteries, aesop, Qq, plausible, proofwidgets,
@@ -2642,8 +2642,8 @@ from `p_verify` (`test/verify_pulse.c`, unchanged). It answers `input ...` inste
 such a case as agreeing only if the Lean rejects.
 
 ```
-H=$HOME/.cache/lodestar-lowstar/hacl-pulse-635c0d27; K=$HOME/.cache/lodestar-lowstar/karamel
-nix develop $HOME/.config/nix-darwin#zig --command zig build-exe test/lean_diff_pulse.c test/verify_pulse.c \
+H=$HACL; K=$KRML
+zig build-exe test/lean_diff_pulse.c test/verify_pulse.c \
   -I dist-final -I c -I $H/c -I $K/include -I $K/krmllib/dist/minimal -lc -O ReleaseFast -femit-bin=<out>/lean_diff_pulse
 ```
 
@@ -2669,14 +2669,14 @@ resident or 900 s. No run came near either.
 
 ```
 python3 -I test/lean_diff.py --lean-exe lean-formal/lean_vm/.lake/build/bin/leanvm-verify \
-  --pulse-exe <out>/lean_diff_pulse --fixtures /private/tmp/claude-501/s/898838095928/scratchpad/fixtures \
+  --pulse-exe <out>/lean_diff_pulse --fixtures fixtures \
   --out <out>/run1 --random 2500 --e2e 8000 --jobs 11
 python3 -I test/lean_diff_report.py <out>/run1/cases.jsonl
 ```
 
 Per fixture: all of fuzz-verifier's fixed cases (3,723 over the 12), 2,500 of its random cases, and 8,000
 `make e2e` cases, 800 of each kind. The run took 12,942 s (3 h 36 min) at 11 Lean processes on an M2 Pro (12 cores,
-32 GB). The log is `/private/tmp/claude-501/s/842920386437/scratchpad/run1/cases.jsonl` (49 MB), with the report
+32 GB). The log is `<out>/run1/cases.jsonl` (49 MB), with the report
 in `report.txt` beside it.
 
 ### Lean exe timings

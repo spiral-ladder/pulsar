@@ -1,13 +1,13 @@
 # Verify every module, then extract the C with Custard. `extract` depends on every .checked file, so the C is
 # always extracted from verified modules.
 
-FSTAR_EXE ?= $(HOME)/.cache/lodestar-lowstar/fstar-nightly/fstar/bin/fstar.exe
+FSTAR_EXE ?= fstar.exe
 CACHE := obj
 DIST := dist
 
 # hacl-pulse at the commit this tree was written against, verified in place (its own `make` with
 # OTHERFLAGS="... --z3seed 1"; see NOTES.md). Its modules are read from its checked files, not re-verified.
-HACL ?= $(HOME)/.cache/lodestar-lowstar/hacl-pulse-635c0d27
+HACL ?= hacl-pulse
 HACL_DIRS := $(HACL)/lib $(HACL)/spec $(HACL)/code/hash $(HACL)/obj/cache
 
 INCLUDES := spec code $(HACL_DIRS)
@@ -135,8 +135,8 @@ extract: verify
 # The Low* C to compare with. Its symbols carry the same `LeanVm_` prefix as ours, so the tests and the benchmark
 # link a copy renamed to `Lowstar_`. `lowstar/` holds the Low* port's extracted C, from the `low` branch.
 LOWSTAR := lowstar
-KRML := $(HOME)/.cache/lodestar-lowstar/karamel
-ZIG ?= nix develop $(HOME)/.config/nix-darwin\#zig --command zig
+KRML ?= karamel
+ZIG ?= zig
 CINCLUDES := -I $(DIST) -I c -I $(HACL)/c -I $(KRML)/include -I $(KRML)/krmllib/dist/minimal
 
 $(DIST)/lowstar/LeanVm.c $(DIST)/lowstar/LeanVm.h: $(LOWSTAR)/LeanVm.c $(LOWSTAR)/LeanVm.h
