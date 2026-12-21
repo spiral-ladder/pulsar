@@ -1,4 +1,7 @@
-# untitled_leanvm
+# Pulsar
+
+> In space there are no days or nights, no school bells, just endless darkness. So how do scientists tell time out there?
+> Surprisingly, they turn to collapsed stars that spin with incredible precision. These remarkable objects, called pulsars, act like clocks built into the universe itself.
 
 A verifier for [leanVM](https://github.com/leanEthereum/leanVM) proofs (`crates/verifier` at
 `c5ee9d239e42d0bc8113eb4aee3e2cae5faf1764`), written in Pulse and extracted to C.
